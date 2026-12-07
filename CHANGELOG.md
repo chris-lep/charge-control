@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-07
+
+### Added
+
+- GTK 4 app that lists the system batteries in `/sys/class/power_supply` (not those of mice,
+  keyboards or headsets).
+- Charge limits: start and stop thresholds (stop only, for drivers without a start
+  threshold), with presets *Maximum lifespan*, *Balanced* and *Full capacity*. Thresholds are
+  written in an order the drivers accept.
+- **Keep after reboot**: one generated systemd unit that restores the limits at boot and
+  resets the charging behaviour to *Normal*.
+- **Full charge until reboot**, with **Restore limits**; the previous limits survive closing
+  the app.
+- Charging behaviour (`charge_behaviour`) with readable names and a note for the non-default
+  modes.
+- Battery health: capacity compared with design, charge cycles, chemistry.
+- Warnings when TLP, UPower's charge limit or a boot script, udev rule or tmpfiles.d entry
+  also sets thresholds.
+- Asks for the password once (polkit) and keeps a small validating root helper for the
+  session; opens read-only if cancelled, with **Unlock** to retry.
+- `make install` / `make uninstall`: per-user launcher, menu entry and icon.
+
+[Unreleased]: https://github.com/chris-lep/charge-control/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/chris-lep/charge-control/releases/tag/v0.1.0
