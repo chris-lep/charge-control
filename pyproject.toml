@@ -1,0 +1,34 @@
+[project]
+name = "charge-control"
+version = "0.1.0"
+description = "GTK 4 GUI for battery charge limits and charging behaviour on Linux laptops"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+# Runtime needs PyGObject + GTK 4 from the system (python3-gi, gir1.2-gtk-4.0).
+dependencies = []
+
+[project.scripts]
+charge-control = "chargecontrol.gui:main"
+
+[dependency-groups]
+# Dev tools only; the app itself needs nothing beyond the system's PyGObject/GTK 4.
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Charge Control
+GenericName=Battery Charge Limits
+Comment=Set battery charge limits and charging behaviour
+Exec=@BIN@
+Icon=io.github.chris_lep.ChargeControl
+Terminal=false
+Categories=Settings;HardwareSettings;GTK;
+Keywords=battery;charge;limit;threshold;health;conservation;thinkpad;laptop;
+StartupNotify=true
+StartupWMClass=io.github.chris_lep.ChargeControl

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Launch the GUI with the system Python (it provides PyGObject/GTK 4;
+# the Python of a virtual environment usually does not).
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here/../src${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m chargecontrol "$@"
