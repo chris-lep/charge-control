@@ -1,0 +1,45 @@
+name: Bug report
+description: Something doesn't work, or a battery isn't listed or is shown wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Include any error message the app showed.
+    validations:
+      required: true
+  - type: input
+    id: laptop
+    attributes:
+      label: Laptop model
+      placeholder: e.g. ThinkPad T14 Gen 3, ASUS Zenbook UX425
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution, desktop and kernel
+      description: The kernel version is the output of `uname -r`.
+      placeholder: e.g. Ubuntu 24.04, GNOME 46, 6.8.0-49-generic
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Charge Control version
+      description: The release, or the output of `git describe --tags` in your clone.
+    validations:
+      required: true
+  - type: textarea
+    id: sysfs
+    attributes:
+      label: Battery files
+      description: The output of the command below. It shows what your battery driver offers and the current values.
+      value: |
+        ```
+        $ grep . /sys/class/power_supply/BAT*/{type,charge_control_start_threshold,charge_control_end_threshold,charge_behaviour}
+
+        ```
+    validations:
+      required: true
