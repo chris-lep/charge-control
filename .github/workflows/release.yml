@@ -1,17 +1,19 @@
 name: Release
 
-# Push a tag vX.Y.Z to release: the tag must match the version in pyproject.toml and
-# CHANGELOG.md must have a section for it, which becomes the release notes.
-# This file is the same in charge-control and led-control apart from APP_NAME.
+# Push a tag vX.Y.Z to release. The tag must match the project version (in pyproject.toml, or
+# in the file hatch reads it from), and CHANGELOG.md must have a section for it, which becomes
+# the release notes.
+# This file is the same in charge-control, led-control and phonepad apart from the env values.
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ["v*.*.*"]
 
 permissions:
   contents: read
 
 env:
   APP_NAME: Charge Control
+  README_SECTION: running # the README heading the release notes link to
 
 jobs:
   notes:
@@ -27,9 +29,14 @@ jobs:
 
           version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           with open("pyproject.toml", "rb") as f:
-              project = tomllib.load(f)["project"]["version"]
+              pyproject = tomllib.load(f)
+          if "version" in pyproject["project"]:
+              project = pyproject["project"]["version"]
+          else:  # dynamic: __version__ in the file hatch reads it from
+              path = pyproject["tool"]["hatch"]["version"]["path"]
+              project = re.search(r'^__version__ = "([^"]+)"', open(path).read(), re.M)[1]
           if version != project:
-              sys.exit(f"::error::Tag v{version} does not match version {project} in pyproject.toml")
+              sys.exit(f"::error::Tag v{version} does not match version {project} in the project")
 
           # The section from "## [X.Y.Z]" up to the next section or the link list.
           lines, found = [], False
@@ -47,7 +54,7 @@ jobs:
           notes = "\n".join(lines).strip()
           if not notes:
               sys.exit(f"::error::CHANGELOG.md has no section for {version}")
-          readme = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}#running"
+          readme = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}#{os.environ['README_SECTION']}"
           notes += f"\n\nRequirements and installation: see the [README]({readme})."
           open("notes.md", "w", encoding="utf-8").write(notes + "\n")
           print(notes)
