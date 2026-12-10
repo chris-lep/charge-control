@@ -5,6 +5,8 @@ A small GTK 4 app for the battery charge settings the Linux kernel exposes in
 wear out much more slowly, and most laptops can do that in firmware. Linux exposes the switch,
 but most desktops don't show it.
 
+![Charge Control: one battery with the Balanced preset, Keep after reboot on and its health](docs/screenshot.png)
+
 For every battery you can:
 
 - set the **charge limits**: stop charging at a level, and (where the driver has it) only
@@ -228,8 +230,24 @@ All tests use fake `/sys/class/power_supply` and `/etc` trees in a temp director
 
 CI runs lint and all tests, including the GUI tests on a virtual display, on every push
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). Changes per version are listed in
-[CHANGELOG.md](CHANGELOG.md); releases are git tags `vX.Y.Z`, and the version lives in
-`pyproject.toml`.
+[CHANGELOG.md](CHANGELOG.md), and the version lives in `pyproject.toml`.
+
+To release: set the version in `pyproject.toml`, move the changelog entries from
+*Unreleased* into a new version section with the date, update the links at the bottom of
+the changelog, commit, then tag and push:
+
+```sh
+git tag -a v0.2.0 -m "Charge Control 0.2.0"
+git push origin main v0.2.0
+```
+
+The release workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) checks
+that the tag matches `pyproject.toml` and runs lint and all tests. Then it creates the GitHub
+release, with that version's changelog section as the release notes.
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
