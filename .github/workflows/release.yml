@@ -2,12 +2,16 @@ name: Release
 
 # Push a tag vX.Y.Z to release: the tag must match the version in pyproject.toml and
 # CHANGELOG.md must have a section for it, which becomes the release notes.
+# This file is the same in charge-control and led-control apart from APP_NAME.
 on:
   push:
     tags: ['v*.*.*']
 
 permissions:
   contents: read
+
+env:
+  APP_NAME: Charge Control
 
 jobs:
   notes:
@@ -43,6 +47,8 @@ jobs:
           notes = "\n".join(lines).strip()
           if not notes:
               sys.exit(f"::error::CHANGELOG.md has no section for {version}")
+          readme = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}#running"
+          notes += f"\n\nRequirements and installation: see the [README]({readme})."
           open("notes.md", "w", encoding="utf-8").write(notes + "\n")
           print(notes)
 
@@ -71,4 +77,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Charge Control ${GITHUB_REF_NAME#v}" --notes-file notes.md
+            --title "$APP_NAME ${GITHUB_REF_NAME#v}" --notes-file notes.md
