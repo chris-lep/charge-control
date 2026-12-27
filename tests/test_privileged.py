@@ -1,9 +1,11 @@
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from conftest import read
 
+from chargecontrol import privileged
 from chargecontrol.privileged import HELPER_PATH, HelperClient, WriteError, pkexec_argv
 
 
@@ -43,3 +45,25 @@ def test_start_failures(argv, message):
     with pytest.raises(WriteError, match=message):
         helper.start()
     assert not helper.running
+
+
+def test_helper_that_may_not_be_killed(monkeypatch):
+    """A user can't kill the real helper, because it runs as root."""
+
+    def denied(_proc):
+        raise PermissionError("Operation not permitted")
+
+    monkeypatch.setattr(privileged, "CLOSE_TIMEOUT", 0.1)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess.Popen, "kill", denied)
+        with pytest.raises(WriteError, match="did not start"):
+            HelperClient([sys.executable, "-c", "print('hello'); input()"]).start()
+
+        script = "import time; print('{\"ready\": true}', flush=True); time.sleep(30)"
+        helper = HelperClient([sys.executable, "-c", script])
+        helper.start()
+        proc = helper._proc
+        helper.close()
+        assert not helper.running
+    proc.kill()
+    proc.wait()

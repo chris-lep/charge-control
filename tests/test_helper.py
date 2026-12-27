@@ -34,7 +34,8 @@ def request(cfg: Config, **fields) -> dict:
     [
         (90, Limits(75, 80), [(START, 75), (END, 80)]),  # lower both
         (60, Limits(75, 80), [(END, 80), (START, 75)]),  # new start above old stop
-        (60, Limits(60, 100), [(START, 60), (END, 100)]),  # equal is allowed
+        (80, Limits(78, 90), [(END, 90), (START, 78)]),  # stop goes up: stop first
+        (80, Limits(50, 80), [(START, 50), (END, 80)]),  # stop stays
         (100, Limits(None, 80), [(END, 80)]),  # end-only driver
     ],
 )
@@ -68,6 +69,21 @@ def test_set_limits_rejects(supply_root: Path, fields, message):
     assert reply["ok"] is False
     assert message in reply["error"]
     assert read(supply_root, "BAT0", END) == "90"
+
+
+def test_rejected_second_write_undoes_the_first(supply_root: Path, reject_writes):
+    cfg = config(supply_root)
+    reject_writes((END, "60"), (START, "85"))
+    for start, end in [(50, 60), (85, 95)]:  # start first, then stop first
+        reply = request(cfg, op="set_limits", battery="BAT0", start=start, end=end)
+        assert "Invalid argument" in reply["error"]
+        assert (read(supply_root, "BAT0", START), read(supply_root, "BAT0", END)) == ("80", "90")
+
+
+def test_failed_undo_is_reported(supply_root: Path, reject_writes):
+    reject_writes((END, "60"), (START, "80"))
+    reply = request(config(supply_root), op="set_limits", battery="BAT0", start=50, end=60)
+    assert "undoing the change failed too" in reply["error"]
 
 
 def test_set_limits_start_on_end_only_driver(tmp_path: Path):
@@ -114,9 +130,11 @@ def test_rendered_unit_applies_limits(tmp_path: Path):
     root = make_battery(tmp_path, start=40, end=50, behaviour="auto [force-discharge]")
     unit = render_unit(root, {"BAT0": Limits(75, 80)}, behaviour={"BAT0"})
     commands = [
-        line.removeprefix("ExecStart=") for line in unit.splitlines() if "ExecStart" in line
+        line.removeprefix("ExecStart=").removeprefix("-")
+        for line in unit.splitlines()
+        if "ExecStart" in line
     ]
-    assert len(commands) == 4
+    assert len(commands) == 5
     writes = []
     for command in commands:
         argv = shlex.split(command)
@@ -126,6 +144,32 @@ def test_rendered_unit_applies_limits(tmp_path: Path):
     assert read(root, "BAT0", START) == "75"
     assert read(root, "BAT0", END) == "80"
     assert read(root, "BAT0", "charge_behaviour") == "auto"
+
+
+def run_unit(unit: str) -> bool:
+    """Run ExecStart lines like systemd: stop at a failure, unless marked with "-"."""
+    for line in unit.splitlines():
+        if line.startswith("ExecStart="):
+            command = line.removeprefix("ExecStart=")
+            result = subprocess.run(shlex.split(command.removeprefix("-")), capture_output=True)
+            if result.returncode != 0 and not command.startswith("-"):
+                return False
+    return True
+
+
+def test_rendered_unit_goes_on_without_a_missing_battery(tmp_path: Path):
+    root = make_battery(tmp_path, "BAT1")
+    unit = render_unit(root, {"BAT0": Limits(75, 80), "BAT1": Limits(50, 60)}, {"BAT0", "BAT1"})
+    assert run_unit(unit) is False  # BAT0 is reported
+    assert (read(root, "BAT1", START), read(root, "BAT1", END)) == ("50", "60")
+    assert run_unit(render_unit(root, {"BAT1": Limits(50, 60)}, set())) is True
+
+
+def test_rendered_unit_limits_even_if_the_start_fails(tmp_path: Path):
+    root = make_battery(tmp_path, start=None)
+    (root / "BAT0" / START).mkdir()  # can't be written, also not by root
+    run_unit(render_unit(root, {"BAT0": Limits(75, 80)}, set()))
+    assert read(root, "BAT0", END) == "80"
 
 
 def test_persist_and_unpersist(supply_root: Path, unit_dir: Path, systemctl):
@@ -147,6 +191,28 @@ def test_persist_and_unpersist(supply_root: Path, unit_dir: Path, systemctl):
     log.unlink()
     assert request(cfg, op="unpersist")["ok"]  # nothing to do
     assert not log.exists()
+
+
+def test_persist_keeps_the_entry_of_a_removed_battery(
+    tmp_path: Path, supply_root: Path, unit_dir: Path, systemctl
+):
+    make_battery(tmp_path, "BAT1")
+    cfg = config(supply_root, unit_dir, systemctl[0])
+    bat1 = {"start": 75, "end": 80}
+    assert request(cfg, op="persist", limits={"BAT0": {"start": 75, "end": 80}, "BAT1": bat1})["ok"]
+    unit = unit_dir / UNIT_NAME
+    bat1_lines = [line for line in unit.read_text().splitlines() if "BAT1" in line]
+    assert any("charge_behaviour" in line for line in bat1_lines)
+
+    (supply_root / "BAT1").unlink()
+    limits = {"BAT0": {"start": 50, "end": 60}, "BAT1": bat1}
+    assert request(cfg, op="persist", limits=limits)["ok"]
+    assert parse_unit(unit.read_text()) == {"BAT0": Limits(50, 60), "BAT1": Limits(75, 80)}
+    assert [line for line in unit.read_text().splitlines() if "BAT1" in line] == bat1_lines
+
+    # Only what the unit already had: no new values for a battery that isn't there.
+    limits["BAT1"] = {"start": 50, "end": 60}
+    assert "no such battery" in request(cfg, op="persist", limits=limits)["error"]
 
 
 @pytest.mark.parametrize(

@@ -65,11 +65,15 @@ class Limits:
 # --- validation -------------------------------------------------------------
 
 
-def check_battery(root: Path, name: object) -> Path:
-    """Return the directory of battery ``name``, which must be a real battery."""
+def check_name(name: object) -> str:
     if not isinstance(name, str) or not BATTERY_NAME.fullmatch(name) or name in (".", ".."):
         raise RequestError(f"invalid battery name: {name!r}")
-    directory = root / name
+    return name
+
+
+def check_battery(root: Path, name: object) -> Path:
+    """Return the directory of battery ``name``, which must be a real battery."""
+    directory = root / check_name(name)
     try:
         kind = (directory / "type").read_text().strip()
     except OSError:
@@ -132,37 +136,58 @@ def write_attr(target: Path, value: str) -> None:
         ) from None
 
 
-def read_int(path: Path, default: int) -> int:
+def read_int(path: Path) -> int | None:
     try:
         return int(path.read_text().strip())
     except (OSError, ValueError):
-        return default
+        return None
 
 
 def limit_writes(current_end: int, limits: Limits) -> list[tuple[str, int]]:
     """The (attribute, value) writes that set ``limits`` without an invalid step.
 
     Drivers reject a start threshold above the current stop threshold, and a
-    stop threshold below the current start threshold. Raising the start above
-    the old stop therefore needs the stop first; in every other case the start
-    goes first.
+    stop threshold below the current start threshold. Some (dell-laptop) also
+    enforce a minimum distance, by silently changing the value. Writing the
+    stop first when it goes up, and last when it goes down, keeps the distance
+    between the two at least as large as the old or the new one at every step.
     """
     if limits.start is None:
         return [(END, limits.end)]
-    if limits.start > current_end:
+    if limits.end > current_end:
         return [(END, limits.end), (START, limits.start)]
     return [(START, limits.start), (END, limits.end)]
 
 
 def set_limits(root: Path, battery: object, start: object, end: object) -> None:
+    """Write both thresholds; if the second write fails, undo the first."""
     directory = check_battery(root, battery)
     limits = check_limits(start, end)
     end_path = require_attr(directory, END)
     paths = {END: end_path}
     if limits.start is not None:
         paths[START] = require_attr(directory, START)
-    for attr, value in limit_writes(read_int(end_path, 100), limits):
-        write_attr(paths[attr], str(value))
+    before = {attr: read_int(path) for attr, path in paths.items()}
+    current_end = 100 if before[END] is None else before[END]
+    written = []
+    try:
+        for attr, value in limit_writes(current_end, limits):
+            write_attr(paths[attr], str(value))
+            written.append(attr)
+    except RequestError as exc:
+        for attr in reversed(written):
+            _undo(paths[attr], before[attr], exc)
+        raise
+
+
+def _undo(target: Path, value: int | None, cause: RequestError) -> None:
+    """Write the old ``value`` back after ``cause``, or say that it didn't work."""
+    if value is None:
+        raise RequestError(f"{cause}; the old {target.name} is unknown, so it stays changed")
+    try:
+        write_attr(target, str(value))
+    except RequestError as exc:
+        raise RequestError(f"{cause}; undoing the change failed too: {exc}") from None
 
 
 def parse_choices(text: str) -> tuple[list[str], str | None]:
@@ -195,7 +220,11 @@ def render_unit(root: Path, saved: dict[str, Limits], behaviour: set[str]) -> st
     """A oneshot unit that restores ``saved`` at boot.
 
     One ExecStart per write, so the journal names the write that failed. The
-    stop threshold is first raised to 100, which makes every following write
+    "-" lets the unit go on after a failure: a missing battery must not keep the
+    others from being limited, nor a rejected start threshold leave the stop at
+    100. The checks at the end make the unit fail if a stop isn't in force.
+
+    The stop threshold is first raised to 100, which makes every following write
     valid whatever the firmware kept. Batteries in ``behaviour`` also get their
     charge behaviour reset, so a paused or forced discharge never outlives a
     reboot. Names and numbers are validated before they get here.
@@ -223,7 +252,9 @@ def render_unit(root: Path, saved: dict[str, Limits], behaviour: set[str]) -> st
         if name in behaviour:
             writes.append((BEHAVIOUR, BEHAVIOUR_DEFAULT))
         for attr, value in writes:
-            lines.append(f"ExecStart=/bin/sh -c 'echo {value} > {root / name / attr}'")
+            lines.append(f"ExecStart=-/bin/sh -c 'echo {value} > {root / name / attr}'")
+    for name in sorted(saved):
+        lines.append(f"ExecStart=/bin/sh -c 'grep -qx {saved[name].end} {root / name / END}'")
     lines += ["", "[Install]", "WantedBy=multi-user.target", ""]
     return "\n".join(lines)
 
@@ -260,19 +291,31 @@ def systemctl(command: str, *args: str) -> None:
 def persist(root: Path, unit_dir: Path, command: str, limits: object) -> None:
     if not isinstance(limits, dict) or not limits:
         raise RequestError("limits must be a non-empty object of battery names")
+    unit = unit_dir / UNIT_NAME
+    try:
+        old_text = unit.read_text()
+    except OSError:
+        old_text = ""
+    old = parse_unit(old_text)
     saved, behaviour = {}, set()
     for name, entry in limits.items():
-        directory = check_battery(root, name)
+        check_name(name)
         if not isinstance(entry, dict):
             raise RequestError(f"{name}: limits must be an object")
         checked = check_limits(entry.get("start"), entry.get("end"))
+        if old.get(name) == checked and not (root / name).exists():
+            # A saved battery that is taken out right now: keep its entry as it was.
+            saved[name] = checked
+            if f"{root / name / BEHAVIOUR}'" in old_text:
+                behaviour.add(name)
+            continue
+        directory = check_battery(root, name)
         require_attr(directory, END)
         if checked.start is not None:
             require_attr(directory, START)
         if attr_path(directory, BEHAVIOUR) is not None:
             behaviour.add(name)
         saved[name] = checked
-    unit = unit_dir / UNIT_NAME
     tmp = unit.with_name(f".{UNIT_NAME}.tmp")
     try:
         tmp.write_text(render_unit(root, saved, behaviour))

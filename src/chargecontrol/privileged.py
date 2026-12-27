@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 HELPER_PATH = Path(__file__).resolve().with_name("helper.py")
+CLOSE_TIMEOUT = 2
 
 
 class WriteError(Exception):
@@ -23,6 +24,18 @@ def pkexec_argv() -> list[str]:
     # -I: isolated mode, so root never imports anything from user-writable paths
     # besides the helper script itself.
     return ["pkexec", sys.executable, "-I", str(HELPER_PATH)]
+
+
+def _kill(proc: subprocess.Popen[str]) -> bool:
+    """Kill ``proc``; False if it runs as root, which a user may not kill.
+
+    The real helper then exits by itself, because its stdin is closed.
+    """
+    try:
+        proc.kill()
+    except PermissionError:
+        return False
+    return True
 
 
 class HelperClient:
@@ -57,8 +70,8 @@ class HelperClient:
         except (json.JSONDecodeError, AttributeError):
             ready = False
         if not ready:
-            proc.kill()
-            _, err = proc.communicate()
+            _kill(proc)
+            _, err = proc.communicate()  # also closes stdin
             rc = proc.returncode
             detail = (err or "").strip() or f"exit code {rc}"
             if rc in (126, 127):
@@ -88,10 +101,10 @@ class HelperClient:
             return
         try:
             self._proc.stdin.close()
-            self._proc.wait(timeout=2)
+            self._proc.wait(timeout=CLOSE_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired):
-            self._proc.kill()
-            self._proc.wait()
+            if _kill(self._proc):
+                self._proc.wait()
         finally:
             for stream in (self._proc.stdout, self._proc.stderr):
                 if stream:

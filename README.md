@@ -42,8 +42,9 @@ ls /sys/class/power_supply/BAT*/charge_control_* /sys/class/power_supply/BAT*/ch
 ```
 
 Drivers differ in what they accept: some only have a stop threshold, some only allow certain
-values. A value the driver rejects is shown as an error and nothing changes. Batteries of
-mice, keyboards and headsets are not listed.
+values. If the driver rejects a value, the app shows an error and puts the old limits back. If
+it changes a value instead (Dell, for example, has a minimum start of 50 %), the app shows the
+limits you got. Batteries of mice, keyboards and headsets are not listed.
 
 ## Running
 
@@ -109,10 +110,11 @@ Description=Restore battery charge limits (Charge Control)
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'echo 100 > /sys/class/power_supply/BAT0/charge_control_end_threshold'
-ExecStart=/bin/sh -c 'echo 75 > /sys/class/power_supply/BAT0/charge_control_start_threshold'
-ExecStart=/bin/sh -c 'echo 80 > /sys/class/power_supply/BAT0/charge_control_end_threshold'
-ExecStart=/bin/sh -c 'echo auto > /sys/class/power_supply/BAT0/charge_behaviour'
+ExecStart=-/bin/sh -c 'echo 100 > /sys/class/power_supply/BAT0/charge_control_end_threshold'
+ExecStart=-/bin/sh -c 'echo 75 > /sys/class/power_supply/BAT0/charge_control_start_threshold'
+ExecStart=-/bin/sh -c 'echo 80 > /sys/class/power_supply/BAT0/charge_control_end_threshold'
+ExecStart=-/bin/sh -c 'echo auto > /sys/class/power_supply/BAT0/charge_behaviour'
+ExecStart=/bin/sh -c 'grep -qx 80 /sys/class/power_supply/BAT0/charge_control_end_threshold'
 
 [Install]
 WantedBy=multi-user.target
@@ -120,6 +122,9 @@ WantedBy=multi-user.target
 
 - The stop threshold is first raised to 100. Drivers reject a start threshold above the
   current stop threshold, so this makes the following writes valid whatever the firmware kept.
+- The `-` before a command lets the unit go on if a write fails, so a battery that is taken
+  out doesn't affect the others. The `grep` at the end makes the unit fail if the stop
+  threshold isn't the saved one.
 - The charging behaviour goes back to *Normal*, so a forgotten *Pause charging* or *Run on
   battery* never outlives a reboot. (Only for batteries that have `charge_behaviour`.)
 - While the switch is on, every change of limits in the app updates the unit. **Full charge
@@ -162,9 +167,11 @@ Then set your limits in the app and switch on **Keep after reboot**.
 ## Full charge until reboot
 
 This lifts the limit (start 0 %, stop 100 %) and sets the charging behaviour to *Normal*.
-The previous limits are remembered in `~/.cache/charge-control/override-<boot_id>.json`, so
+The previous limits are remembered in `~/.cache/charge-control/override.json`, so
 **Restore limits** works even after closing and reopening the app. A reboot also brings them
-back when **Keep after reboot** is on. Setting new limits ends the full charge too.
+back when **Keep after reboot** is on. When it is off, the battery may still charge to 100 %
+after a reboot, and **Restore limits** is still there. Setting new limits ends the full charge
+too.
 
 ## Doing the same by hand
 
@@ -187,7 +194,7 @@ echo inhibit-charge | sudo tee /sys/class/power_supply/BAT0/charge_behaviour
 | `src/chargecontrol/helper.py` | Root helper: JSON lines on stdin/stdout, validates every write, writes the boot unit. Stdlib only, run with `python3 -I` |
 | `src/chargecontrol/privileged.py` | Starts the helper via `pkexec` and talks to it |
 | `src/chargecontrol/limits.py` | Presets, readable labels, status sentence, health rows |
-| `src/chargecontrol/override.py` | Per-boot memory for **Full charge until reboot** |
+| `src/chargecontrol/override.py` | Remembers the limits that **Full charge until reboot** lifted |
 | `src/chargecontrol/conflicts.py` | Finds other software that sets thresholds |
 | `src/chargecontrol/service.py` | GUI-independent operations |
 | `src/chargecontrol/gui.py` | GTK 4 interface |

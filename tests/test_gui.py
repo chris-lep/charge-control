@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import read
+from conftest import make_battery, make_supply, read
 
 from chargecontrol.helper import END, START, Limits
 from chargecontrol.limits import PRESETS
@@ -47,7 +47,7 @@ def window(app, client, supply_root: Path, unit_dir: Path, tmp_path: Path):
     client.close()  # the window starts it itself, as with pkexec
     service = ChargeService(
         client,
-        OverrideStore(tmp_path / "cache", "boot"),
+        OverrideStore(tmp_path / "cache"),
         root=supply_root,
         unit_dir=unit_dir,
         etc=tmp_path / "etc",
@@ -82,6 +82,42 @@ def test_apply_custom_limits(window, supply_root: Path):
     assert not card.apply_button.get_sensitive()
 
 
+def test_typed_limits_survive_a_refresh_and_apply(window, supply_root: Path):
+    card = window.cards["BAT0"]
+    card.end.set_text("")  # halfway through typing, without Enter or Tab
+    assert card.invalid.get_visible() and not card.apply_button.get_sensitive()
+    window.refresh()
+    assert card.end.get_text() == ""
+    card.end.set_text("95")
+    window.refresh()
+    assert card.end.get_text() == "95"
+    assert card.apply_button.get_sensitive()
+    card.apply_button.emit("clicked")
+    assert read(supply_root, "BAT0", END) == "95"
+    assert not card.apply_button.get_sensitive()
+
+
+def test_typed_limit_out_of_range(window):
+    card = window.cards["BAT0"]
+    card.end.set_text("150")
+    assert "from 1 to 100" in card.invalid.get_text()
+    assert not card.apply_button.get_sensitive()
+
+
+def test_lifted_limit_mentions_reboot_only_if_kept(window):
+    card = window.cards["BAT0"]
+    card.full_button.emit("clicked")
+    assert "reboot" not in card.override_label.get_text()
+    card.keep.set_active(True)
+    assert "or reboot" in card.override_label.get_text()
+
+
+def test_note_from_the_service_is_shown(window):
+    window.run(lambda: "the driver changed it")
+    assert window.status.get_visible()
+    assert window.status.get_text() == "the driver changed it"
+
+
 def test_preset_and_keep_after_reboot(window, supply_root: Path):
     card = window.cards["BAT0"]
     card.preset.set_selected(PRESETS.index(PRESETS[1]) + 1)
@@ -114,6 +150,45 @@ def test_error_is_shown(window):
     window.run(window.service.set_limits, "BAT7", 50, 60)
     assert window.status.get_visible()
     assert "no such battery" in window.status.get_text()
+
+
+def test_unlock_again_after_the_helper_died(window, supply_root: Path):
+    window.client._proc.kill()
+    window.client._proc.wait()
+    window.refresh()
+    assert window.banner.get_visible() and not window.list.get_sensitive()
+    window.unlock.emit("clicked")
+    spin(lambda: window.list.get_sensitive())
+    assert not window.banner.get_visible()
+    window.run(window.service.set_limits, "BAT0", 60, 70)
+    assert read(supply_root, "BAT0", END) == "70"
+
+
+def test_no_battery(app, client, tmp_path: Path):
+    root = make_supply(tmp_path / "desktop", "AC", {"type": "Mains"})
+    service = ChargeService(client, OverrideStore(tmp_path / "c"), root, tmp_path, tmp_path)
+    win = gui.MainWindow(app, service, client)
+    spin(lambda: win.list.get_sensitive())
+    assert "No battery found" in win.list.get_first_child().get_text()
+    win.destroy()
+
+
+def test_thresholds_that_appear_later(window, tmp_path: Path):
+    root = make_battery(tmp_path, "BAT1", start=None, end=None, behaviour=None)
+    window.refresh()
+    assert not window.cards["BAT1"].battery.has_limits
+    (root / "BAT1" / START).write_text("75")
+    (root / "BAT1" / END).write_text("80")
+    window.refresh()
+    card = window.cards["BAT1"]
+    assert (card.start.get_value(), card.end.get_value()) == (75, 80)
+
+
+def test_upower_device_path():
+    prefix = "/org/freedesktop/UPower/devices/battery_"
+    assert gui.upower_device_path("BAT0") == f"{prefix}BAT0"
+    assert gui.upower_device_path("macsmc-battery") == f"{prefix}macsmc_battery"
+    assert gui.upower_device_path("a.b:c") == f"{prefix}axboc"
 
 
 def test_conflicts_banner(window, tmp_path: Path):

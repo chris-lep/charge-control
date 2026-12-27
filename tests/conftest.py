@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from chargecontrol.privileged import HELPER_PATH, HelperClient
+from chargecontrol import helper
+from chargecontrol.helper import END, START, RequestError
+from chargecontrol.privileged import HELPER_PATH, HelperClient, WriteError
 
 THINKPAD_BEHAVIOURS = "[auto] inhibit-charge force-discharge"
 
@@ -100,6 +102,50 @@ def helper_argv(supply_root: Path, unit_dir: Path, systemctl: Path) -> list[str]
         "--systemctl",
         str(systemctl),
     ]
+
+
+class InProcessClient:
+    """The helper without a process, so tests can replace how the driver reacts to writes."""
+
+    def __init__(self, supply_root: Path, unit_dir: Path, systemctl: Path) -> None:
+        self.config = helper.Config(supply_root, unit_dir, str(systemctl))
+
+    def request(self, op: str, **fields) -> None:
+        reply = helper.handle(self.config, {"id": 1, "op": op, **fields})
+        if not reply["ok"]:
+            raise WriteError(reply["error"])
+
+
+@pytest.fixture
+def dell_driver(monkeypatch):
+    """Adjust thresholds like the kernel's dell-laptop driver instead of rejecting them."""
+    write = helper.write_attr
+
+    def write_adjusted(target: Path, value: str) -> None:
+        if target.name == START:
+            end = int((target.parent / END).read_text())
+            value = str(min(max(int(value), 50), 95, end - 5))
+        elif target.name == END:
+            start = int((target.parent / START).read_text())
+            value = str(max(min(max(int(value), 55), 100), start + 5))
+        write(target, value)
+
+    monkeypatch.setattr(helper, "write_attr", write_adjusted)
+
+
+@pytest.fixture
+def reject_writes(monkeypatch):
+    """Call with (attribute, value) pairs that the driver should reject."""
+    write = helper.write_attr
+    rejected: set[tuple[str, str]] = set()
+
+    def write_or_reject(target: Path, value: str) -> None:
+        if (target.name, value) in rejected:
+            raise RequestError(f"writing {value} to {target.name} failed: Invalid argument")
+        write(target, value)
+
+    monkeypatch.setattr(helper, "write_attr", write_or_reject)
+    return lambda *pairs: rejected.update(pairs)
 
 
 @pytest.fixture

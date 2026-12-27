@@ -35,9 +35,15 @@ ERROR_SECONDS = 8
 CUSTOM = "Custom"
 
 UPOWER_BUS = "org.freedesktop.UPower"
-UPOWER_DEVICE_PATH = "/org/freedesktop/UPower/devices/battery_{}"
+UPOWER_DEVICE_PATH = "/org/freedesktop/UPower/devices/battery_"
+# How UPower replaces characters that D-Bus doesn't allow in a path.
+UPOWER_ESCAPES = str.maketrans({"-": "_", ".": "x", ":": "o"})
 UPOWER_DEVICE_IFACE = "org.freedesktop.UPower.Device"
 UPOWER_THRESHOLD_PROPERTY = "ChargeThresholdEnabled"
+
+
+def upower_device_path(battery: str) -> str:
+    return UPOWER_DEVICE_PATH + battery.translate(UPOWER_ESCAPES)
 
 
 def upower_threshold_enabled(names: Iterable[str]) -> bool:
@@ -54,7 +60,7 @@ def upower_threshold_enabled(names: Iterable[str]) -> bool:
                 flags,
                 None,
                 UPOWER_BUS,
-                UPOWER_DEVICE_PATH.format(name),
+                upower_device_path(name),
                 UPOWER_DEVICE_IFACE,
                 None,
             )
@@ -73,6 +79,21 @@ def _caption(text: str = "", css: str = "dim-label") -> Gtk.Label:
     return label
 
 
+def _typed_value(spin: Gtk.SpinButton) -> int | None:
+    """The whole number in the entry, or None if there is none or it is out of range."""
+    try:
+        value = int(spin.get_text())
+    except ValueError:
+        return None
+    low, high = spin.get_range()
+    return value if low <= value <= high else None
+
+
+def _controls(battery: Battery) -> tuple:
+    """What decides which controls a card has; it is rebuilt when this changes."""
+    return battery.name, battery.has_limits, battery.has_start, battery.behaviours
+
+
 class BatteryCard(Gtk.Frame):
     """Controls and health for one battery."""
 
@@ -81,6 +102,7 @@ class BatteryCard(Gtk.Frame):
         self.window = window
         self.name = battery.name
         self.battery = battery
+        self.controls = _controls(battery)
         self.intended: Limits | None = None
         self._updating = False
         self._shown: tuple[int | None, int | None] = (None, None)
@@ -156,13 +178,13 @@ class BatteryCard(Gtk.Frame):
             self.start = Gtk.SpinButton.new_with_range(0, 99, 1)
             self.start.set_halign(Gtk.Align.START)
             self.start.set_tooltip_text("Charging starts only when the charge is below this")
-            self.start.connect("value-changed", self._on_spin)
+            self.start.connect("changed", self._on_spin)
             self._add_row("Start charging below (%)", self.start)
 
         stop_box = Gtk.Box(spacing=8)
         self.end = Gtk.SpinButton.new_with_range(1, 100, 1)
         self.end.set_tooltip_text("Charging stops at this charge")
-        self.end.connect("value-changed", self._on_spin)
+        self.end.connect("changed", self._on_spin)
         self.apply_button = Gtk.Button(label="Apply")
         self.apply_button.add_css_class("suggested-action")
         self.apply_button.connect("clicked", self._on_apply)
@@ -193,8 +215,8 @@ class BatteryCard(Gtk.Frame):
         self.full_button = Gtk.Button(
             label="Full charge until reboot",
             halign=Gtk.Align.START,
-            tooltip_text="Charge to 100 % once, e.g. before a trip. "
-            "Your limits stay saved and come back with Restore limits or a reboot.",
+            tooltip_text="Charge to 100 % once, e.g. before a trip. Restore limits brings your "
+            "limits back. So does a reboot, if Keep after reboot is on.",
         )
         self.full_button.connect("clicked", lambda _b: self._run(self.window.service.full_charge))
         self.grid.attach(self.full_button, 1, self._row, 1, 1)
@@ -258,17 +280,16 @@ class BatteryCard(Gtk.Frame):
 
         self.override_box.set_visible(lifted is not None)
         if lifted is not None:
-            self.override_label.set_text(
-                "Limit lifted: charging to 100 % until you restore it or reboot."
-            )
+            until = "until you restore it"
+            if saved is not None:
+                until += " or reboot"
+            self.override_label.set_text(f"Limit lifted: charging to 100 % {until}.")
             self.restore_button.set_tooltip_text(f"Back to {range_text(lifted.start, lifted.end)}")
         self.full_button.set_sensitive(
             lifted is None and not is_unlimited(battery.start, battery.end)
         )
 
     def _update_behaviour(self, battery: Battery, kept: bool) -> None:
-        if list(battery.behaviours) != self._behaviours:
-            return  # driver changed its offer; the next rebuild picks it up
         if battery.behaviour in self._behaviours:
             index = self._behaviours.index(battery.behaviour)
             if self.behaviour.get_selected() != index:
@@ -288,13 +309,22 @@ class BatteryCard(Gtk.Frame):
             self.health.attach(name, 0, row, 1, 1)
             self.health.attach(Gtk.Label(label=value, xalign=0, selectable=True), 1, row, 1, 1)
 
-    def _spin_values(self) -> tuple[int | None, int]:
-        start = round(self.start.get_value()) if self.start is not None else None
-        return start, round(self.end.get_value())
+    def _spin_values(self) -> tuple[int | None, int | None]:
+        """The numbers as typed; None for no start threshold or an unusable entry.
+
+        A spin button's own value lags behind its text until Enter or Tab.
+        """
+        start = _typed_value(self.start) if self.start is not None else None
+        return start, _typed_value(self.end)
 
     def _update_apply(self) -> None:
         start, end = self._spin_values()
-        error = validation_error(start, end)
+        if self.start is not None and start is None:
+            error = "Start must be a whole number from 0 to 99."
+        elif end is None:
+            error = "Stop must be a whole number from 1 to 100."
+        else:
+            error = validation_error(start, end)
         self.invalid.set_text(error or "")
         self.invalid.set_visible(error is not None)
         changed = self.intended is not None and (start, end) != (
@@ -423,10 +453,13 @@ class MainWindow(Gtk.ApplicationWindow):
     # --- actions ------------------------------------------------------------
 
     def run(self, func, *args) -> None:
+        """Run a service operation and show its error, or the note it returns."""
         try:
-            func(*args)
+            message = func(*args)
         except WriteError as exc:
-            self.show_error(str(exc))
+            message = str(exc)
+        if message:
+            self.show_error(message)
         self.refresh(conflicts=True)
 
     def show_error(self, message: str) -> None:
@@ -449,7 +482,8 @@ class MainWindow(Gtk.ApplicationWindow):
     def refresh(self, conflicts: bool = False) -> None:
         batteries = self.service.batteries()
         saved = self.service.saved()
-        if [b.name for b in batteries] != list(self.cards):
+        shown = [card.controls for card in self.cards.values()]
+        if [_controls(b) for b in batteries] != shown or self.list.get_first_child() is None:
             while child := self.list.get_first_child():
                 self.list.remove(child)
             self.cards = {}
@@ -464,6 +498,8 @@ class MainWindow(Gtk.ApplicationWindow):
             self.cards[battery.name].update(battery, saved, lifted)
         if conflicts:
             self._show_conflicts()
+        if self.list.get_sensitive() and not self.client.running:
+            self._set_locked(True, "Read-only: the helper has stopped.")
 
     def _show_conflicts(self) -> None:
         found = self.service.conflicts()
@@ -484,7 +520,7 @@ class ChargeControlApp(Gtk.Application):
 
     def do_activate(self) -> None:
         if self.window is None:
-            store = override.OverrideStore(override.cache_dir(), override.boot_id())
+            store = override.OverrideStore(override.cache_dir())
             service = ChargeService(
                 self.client,
                 store,
