@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
 ### Fixed
 
 - Taking out a battery with saved limits no longer blocks saving or removing the limits of
@@ -51,5 +53,6 @@ All notable changes to this project are documented here. The format follows
   session; opens read-only if cancelled, with **Unlock** to retry.
 - `make install` / `make uninstall`: per-user launcher, menu entry and icon.
 
-[Unreleased]: https://github.com/chris-lep/charge-control/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/chris-lep/charge-control/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/chris-lep/charge-control/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/chris-lep/charge-control/releases/tag/v0.1.0

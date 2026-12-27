@@ -1,6 +1,6 @@
 [project]
 name = "charge-control"
-version = "0.1.0"
+version = "0.1.1"
 description = "GTK 4 GUI for battery charge limits and charging behaviour on Linux laptops"
 requires-python = ">=3.12"
 license = "MIT"
